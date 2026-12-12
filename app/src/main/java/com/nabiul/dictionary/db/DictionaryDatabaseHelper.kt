@@ -9,6 +9,7 @@ import android.util.Log
 import com.nabiul.dictionary.model.DictionaryEntry
 import com.nabiul.dictionary.model.DictionaryMode
 import com.nabiul.dictionary.model.HistoryItem
+import com.nabiul.dictionary.util.MeaningStyler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -445,17 +446,24 @@ class DictionaryDatabaseHelper(private val context: Context) : SQLiteOpenHelper(
             }
         }
 
+        // Enrich top results with >3 simple, accurate Bengali meanings via indexed cross-lookup
+        val enrichedResults = if (results.isNotEmpty()) {
+            enrichEntriesWithSimpleBengaliMeanings(db, results)
+        } else {
+            results
+        }
+
         // Bookmark states (check per actual entry mode so cross-mode fallbacks match too)
-        if (results.isNotEmpty()) {
-            val bookmarkSets = results.map { it.mode }.distinct().associateWith { getBookmarkedWordsSet(it) }
-            for (entry in results) {
+        if (enrichedResults.isNotEmpty()) {
+            val bookmarkSets = enrichedResults.map { it.mode }.distinct().associateWith { getBookmarkedWordsSet(it) }
+            for (entry in enrichedResults) {
                 if (bookmarkSets[entry.mode]?.contains(entry.word) == true) {
                     entry.isBookmarked = true
                 }
             }
         }
 
-        results
+        enrichedResults
     }
 
     private fun findFuzzyMatches(
@@ -830,5 +838,150 @@ class DictionaryDatabaseHelper(private val context: Context) : SQLiteOpenHelper(
     suspend fun clearHistory() = withContext(Dispatchers.IO) {
         val db = writableDatabase
         db.delete("history", null, null)
+    }
+
+    suspend fun getRandomRichWord(): DictionaryEntry? = withContext(Dispatchers.IO) {
+        ensureDatabaseReady()
+        val db = readableDatabase
+        val maxId = 540000
+        for (attempt in 0 until 8) {
+            val randomId = (1..maxId).random()
+            db.rawQuery(
+                "SELECT id, word, meaning FROM en_to_bn WHERE id = ? LIMIT 1",
+                arrayOf(randomId.toString())
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    val id = c.getLong(0)
+                    val word = c.getString(1)
+                    val meaning = c.getString(2)
+                    if (word.length in 4..16 && word.all { it.isLetter() } && meaning.length >= 6) {
+                        val entry = DictionaryEntry(id, word, meaning, DictionaryMode.EN_TO_BN)
+                        val enriched = enrichEntriesWithSimpleBengaliMeanings(db, listOf(entry)).first()
+                        val bookmarked = getBookmarkedWordsSet(DictionaryMode.EN_TO_BN).contains(enriched.word)
+                        enriched.isBookmarked = bookmarked
+                        return@withContext enriched
+                    }
+                }
+            }
+        }
+        null
+    }
+
+    private fun enrichEntriesWithSimpleBengaliMeanings(
+        db: SQLiteDatabase,
+        entries: List<DictionaryEntry>
+    ): List<DictionaryEntry> {
+        val maxEnrich = minOf(entries.size, 20)
+        return entries.mapIndexed { index, entry ->
+            if (index >= maxEnrich) return@mapIndexed entry
+
+            val cleanHeadword = entry.word.substringBefore("(").trim()
+            when (entry.mode) {
+                DictionaryMode.EN_TO_BN -> {
+                    val primarySimple = MeaningStyler.extractSimpleBengaliMeanings(entry.meaning, maxCount = 8)
+                    if (primarySimple.size > 3) {
+                        entry
+                    } else {
+                        val expanded = LinkedHashSet<String>(primarySimple)
+                        for (bnWord in primarySimple.take(3)) {
+                            for (syn in fetchSimpleBnFromBnToBn(db, bnWord)) {
+                                expanded.add(syn)
+                                if (expanded.size >= 6) break
+                            }
+                            if (expanded.size >= 6) break
+                        }
+                        val extras = expanded.filter { it !in primarySimple }.take(6)
+                        if (extras.isNotEmpty()) entry.copy(extraBengaliMeanings = extras) else entry
+                    }
+                }
+                DictionaryMode.BN_TO_BN -> {
+                    val primarySimple = MeaningStyler.extractSimpleBengaliMeanings(entry.meaning, maxCount = 8)
+                    if (primarySimple.size > 3) {
+                        entry
+                    } else {
+                        val expanded = LinkedHashSet<String>(primarySimple)
+                        val enWords = fetchEnglishForBnWord(db, cleanHeadword)
+                        for (enWord in enWords.take(2)) {
+                            for (bnSyn in fetchSimpleBnFromEnToBn(db, enWord)) {
+                                if (bnSyn != cleanHeadword) {
+                                    expanded.add(bnSyn)
+                                    if (expanded.size >= 6) break
+                                }
+                            }
+                            if (expanded.size >= 6) break
+                        }
+                        if (expanded.size <= 3) {
+                            for (bnWord in primarySimple.take(2)) {
+                                for (syn in fetchSimpleBnFromBnToBn(db, bnWord)) {
+                                    if (syn != cleanHeadword) {
+                                        expanded.add(syn)
+                                        if (expanded.size >= 6) break
+                                    }
+                                }
+                                if (expanded.size >= 6) break
+                            }
+                        }
+                        val extras = expanded.filter { it !in primarySimple }.take(6)
+                        if (extras.isNotEmpty()) entry.copy(extraBengaliMeanings = extras) else entry
+                    }
+                }
+                DictionaryMode.BN_TO_EN -> {
+                    val expanded = LinkedHashSet<String>()
+                    for (syn in fetchSimpleBnFromBnToBn(db, cleanHeadword)) {
+                        if (syn != cleanHeadword) expanded.add(syn)
+                        if (expanded.size >= 6) break
+                    }
+                    if (expanded.size < 4) {
+                        val enWords = entry.meaning.split(Regex("[,;]+")).map { it.trim() }.filter { it.isNotEmpty() }
+                        for (enWord in enWords.take(2)) {
+                            for (bnSyn in fetchSimpleBnFromEnToBn(db, enWord)) {
+                                if (bnSyn != cleanHeadword) expanded.add(bnSyn)
+                                if (expanded.size >= 6) break
+                            }
+                            if (expanded.size >= 6) break
+                        }
+                    }
+                    if (expanded.isNotEmpty()) entry.copy(extraBengaliMeanings = expanded.take(6)) else entry
+                }
+            }
+        }
+    }
+
+    private fun fetchSimpleBnFromBnToBn(db: SQLiteDatabase, bnWord: String): List<String> {
+        val list = mutableListOf<String>()
+        db.rawQuery("SELECT definition FROM bn_to_bn WHERE word = ? LIMIT 1", arrayOf(bnWord)).use { c ->
+            if (c.moveToFirst()) {
+                val def = c.getString(0)
+                list.addAll(MeaningStyler.extractSimpleBengaliMeanings(def, maxCount = 6))
+            }
+        }
+        return list
+    }
+
+    private fun fetchEnglishForBnWord(db: SQLiteDatabase, bnWord: String): List<String> {
+        val list = mutableListOf<String>()
+        db.rawQuery("SELECT meaning FROM bn_to_en WHERE word = ? LIMIT 2", arrayOf(bnWord)).use { c ->
+            while (c.moveToNext()) {
+                val m = c.getString(0)
+                for (part in m.split(Regex("[,;]+"))) {
+                    val clean = part.trim()
+                    if (clean.isNotEmpty() && clean.all { it.isLetter() || it == ' ' || it == '-' }) {
+                        list.add(clean)
+                    }
+                }
+            }
+        }
+        return list.distinct()
+    }
+
+    private fun fetchSimpleBnFromEnToBn(db: SQLiteDatabase, enWord: String): List<String> {
+        val list = mutableListOf<String>()
+        db.rawQuery("SELECT meaning FROM en_to_bn WHERE word = ? COLLATE NOCASE LIMIT 1", arrayOf(enWord)).use { c ->
+            if (c.moveToFirst()) {
+                val m = c.getString(0)
+                list.addAll(MeaningStyler.extractSimpleBengaliMeanings(m, maxCount = 6))
+            }
+        }
+        return list
     }
 }

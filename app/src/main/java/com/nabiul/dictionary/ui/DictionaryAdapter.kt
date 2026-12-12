@@ -1,6 +1,7 @@
 package com.nabiul.dictionary.ui
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -8,6 +9,7 @@ import com.nabiul.dictionary.R
 import com.nabiul.dictionary.databinding.ItemDictionaryWordBinding
 import com.nabiul.dictionary.model.DictionaryEntry
 import com.nabiul.dictionary.model.DictionaryMode
+import com.nabiul.dictionary.util.MeaningStyler
 
 class DictionaryAdapter(
     private var entries: List<DictionaryEntry> = emptyList(),
@@ -35,16 +37,56 @@ class DictionaryAdapter(
     inner class WordViewHolder(private val binding: ItemDictionaryWordBinding) : RecyclerView.ViewHolder(binding.root) {
 
         fun bind(entry: DictionaryEntry) {
+            val ctx = binding.root.context
             binding.tvWord.text = entry.word
-            binding.tvMeaning.text = entry.meaning
+
+            val (posTag, bodyText) = MeaningStyler.extractLeadingPosTag(entry.meaning)
+            if (!posTag.isNullOrEmpty()) {
+                binding.tvPosTag.text = posTag
+                binding.tvPosTag.visibility = View.VISIBLE
+            } else {
+                binding.tvPosTag.visibility = View.GONE
+            }
+
+            // Apply deep category colors to every part of the meaning
+            binding.tvMeaning.text = MeaningStyler.styleMeaning(ctx, bodyText, entry.mode)
+
+            // Long entry expand/collapse
+            val isLong = bodyText.length > 220 || bodyText.count { it == '\n' } >= 4
+            if (isLong) {
+                binding.tvToggleExpand.visibility = View.VISIBLE
+                binding.tvMeaning.maxLines = if (entry.isExpanded) Int.MAX_VALUE else 5
+                binding.tvToggleExpand.text = ctx.getString(
+                    if (entry.isExpanded) R.string.expand_less else R.string.expand_more
+                )
+                binding.tvToggleExpand.setOnClickListener {
+                    entry.isExpanded = !entry.isExpanded
+                    val pos = bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        notifyItemChanged(pos)
+                    }
+                }
+            } else {
+                binding.tvToggleExpand.visibility = View.GONE
+                binding.tvMeaning.maxLines = Int.MAX_VALUE
+            }
+
+            // Extra simple Bengali meanings (>3 meanings box)
+            if (entry.extraBengaliMeanings.isNotEmpty()) {
+                binding.layoutExtraBengali.visibility = View.VISIBLE
+                binding.tvExtraBengali.text = entry.extraBengaliMeanings.joinToString("  •  ")
+            } else {
+                binding.layoutExtraBengali.visibility = View.GONE
+            }
 
             binding.tvModeBadge.text = entry.mode.badgeText
-            val badgeColor = when (entry.mode) {
+            val modeColorRes = when (entry.mode) {
                 DictionaryMode.EN_TO_BN -> R.color.badge_en
                 DictionaryMode.BN_TO_EN -> R.color.badge_bn
                 DictionaryMode.BN_TO_BN -> R.color.badge_bnbn
             }
-            binding.tvModeBadge.backgroundTintList = ContextCompat.getColorStateList(binding.root.context, badgeColor)
+            binding.tvModeBadge.backgroundTintList = ContextCompat.getColorStateList(ctx, modeColorRes)
+            binding.viewAccentStrip.setBackgroundColor(ContextCompat.getColor(ctx, modeColorRes))
 
             updateBookmarkIcon(entry.isBookmarked)
 
@@ -53,7 +95,10 @@ class DictionaryAdapter(
             }
 
             binding.btnBookmark.setOnClickListener {
-                onBookmarkClick(entry, adapterPosition)
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    onBookmarkClick(entry, pos)
+                }
             }
 
             binding.btnCopy.setOnClickListener {

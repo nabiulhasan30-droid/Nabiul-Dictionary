@@ -5,6 +5,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,8 +30,28 @@ jobs:
       - name: Build Release APK
         run: gradle assembleRelease
 
+      - name: Extract App Version
+        id: version
+        run: |
+          VERSION=$(grep 'versionName' app/build.gradle | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: nabiul-offline-dictionary-apk
           path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish GitHub Release for In-App Update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "Nabiul-Dictionary-${TAG}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "Nabiul-Dictionary-${TAG}.apk" --clobber
+          else
+            gh release create "$TAG" "Nabiul-Dictionary-${TAG}.apk" \
+              --title "Nabiul Offline Dictionary ${TAG}" \
+              --notes "নতুন ডিজাইন, ক্যাটাগরি-ভিত্তিক ডিপ কালার, স্মার্ট ভাষা সিলেকশন, ৩+ সহজ বাংলা অর্থ এবং ইন-অ্যাপ আপডেট।"
+          fi

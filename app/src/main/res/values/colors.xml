@@ -1,26 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#0D5C75</color>
-    <color name="primary_variant">#094053</color>
-    <color name="secondary">#00897B</color>
-    <color name="secondary_variant">#00695C</color>
-    <color name="accent">#FF8F00</color>
+    <!-- Brand & Hero Deep Palette -->
+    <color name="primary_deep">#0B1F3A</color>
+    <color name="primary">#0D4F6B</color>
+    <color name="primary_variant">#093A52</color>
+    <color name="primary_teal">#0F766E</color>
+    <color name="secondary">#047857</color>
+    <color name="secondary_variant">#065F46</color>
+    <color name="accent">#D97706</color>
+    <color name="accent_soft">#FEF3C7</color>
 
-    <color name="background">#F7F9FA</color>
+    <!-- Backgrounds & Surfaces -->
+    <color name="background">#F3F6FA</color>
     <color name="surface">#FFFFFF</color>
-    <color name="surface_variant">#EDF2F4</color>
+    <color name="surface_variant">#EAF0F6</color>
+    <color name="surface_elevated">#F8FAFC</color>
 
-    <color name="text_primary">#1C252C</color>
-    <color name="text_secondary">#546E7A</color>
-    <color name="text_hint">#90A4AE</color>
+    <!-- General Text -->
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="text_hint">#94A3B8</color>
 
-    <color name="chip_bg_selected">#0D5C75</color>
+    <!-- Distinct Deep Colors per Text Category -->
+    <color name="cat_headword">#0F172A</color>
+    <color name="cat_pos_text">#5B21B6</color>
+    <color name="cat_pos_bg">#EDE9FE</color>
+    <color name="cat_phonetic">#0F766E</color>
+    <color name="cat_bn_meaning">#065F46</color>
+    <color name="cat_bn_extra_text">#1E40AF</color>
+    <color name="cat_bn_extra_bg">#EFF6FF</color>
+    <color name="cat_bn_extra_border">#BFDBFE</color>
+    <color name="cat_en_meaning">#9F1239</color>
+    <color name="cat_example">#92400E</color>
+    <color name="cat_etymology">#4C1D95</color>
+    <color name="cat_compound_word">#312E81</color>
+    <color name="cat_detail_body">#1E293B</color>
+    <color name="cat_number_bullet">#0E7490</color>
+
+    <!-- Smart Language Selector -->
+    <color name="mode_container_bg">#E2E8F0</color>
+    <color name="chip_bg_selected">#0D4F6B</color>
     <color name="chip_text_selected">#FFFFFF</color>
-    <color name="chip_bg_unselected">#E2E8F0</color>
-    <color name="chip_text_unselected">#334155</color>
+    <color name="chip_bg_unselected">#FFFFFF</color>
+    <color name="chip_text_unselected">#1E293B</color>
 
+    <!-- Borders & Mode Badges -->
     <color name="card_border">#E2E8F0</color>
-    <color name="badge_en">#1E88E5</color>
-    <color name="badge_bn">#43A047</color>
-    <color name="badge_bnbn">#8E24AA</color>
+    <color name="badge_en">#1D4ED8</color>
+    <color name="badge_bn">#047857</color>
+    <color name="badge_bnbn">#6D28D9</color>
 </resources>

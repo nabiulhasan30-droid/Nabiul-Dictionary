@@ -3,8 +3,16 @@ package com.nabiul.dictionary
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -18,6 +26,8 @@ import com.nabiul.dictionary.model.DictionaryEntry
 import com.nabiul.dictionary.model.DictionaryMode
 import com.nabiul.dictionary.tts.TtsManager
 import com.nabiul.dictionary.ui.DictionaryAdapter
+import com.nabiul.dictionary.update.InAppUpdateManager
+import com.nabiul.dictionary.util.MeaningStyler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,10 +38,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dbHelper: DictionaryDatabaseHelper
     private lateinit var ttsManager: TtsManager
     private lateinit var adapter: DictionaryAdapter
+    private lateinit var updateManager: InAppUpdateManager
 
     private var currentMode = DictionaryMode.EN_TO_BN
     private var searchJob: Job? = null
     private var isViewingBookmarks = false
+    private var currentWodEntry: DictionaryEntry? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,16 +52,21 @@ class MainActivity : AppCompatActivity() {
 
         dbHelper = DictionaryDatabaseHelper.getInstance(this)
         ttsManager = TtsManager(this)
+        updateManager = InAppUpdateManager(this)
 
         setupRecyclerView()
         setupListeners()
         setupModeChips()
+        setupQuickExploreChips()
+        setupColorLegend()
 
-        // Prepare database on startup
+        // Prepare database on startup and load Word of the Day
         lifecycleScope.launch {
             binding.layoutLoading.visibility = View.VISIBLE
             dbHelper.ensureDatabaseReady()
             binding.layoutLoading.visibility = View.GONE
+            loadWordOfDay()
+            updateManager.checkForUpdate(silent = true)
         }
     }
 
@@ -72,7 +89,10 @@ class MainActivity : AppCompatActivity() {
             },
             onCopyClick = { entry ->
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val text = "${entry.word}\n${entry.meaning}"
+                val extra = if (entry.extraBengaliMeanings.isNotEmpty()) {
+                    "\nসহজ অর্থ: ${entry.extraBengaliMeanings.joinToString(", ")}"
+                } else ""
+                val text = "${entry.word}\n${entry.meaning}$extra"
                 val clip = ClipData.newPlainText("Dictionary Meaning", text)
                 clipboard.setPrimaryClip(clip)
                 Toast.makeText(this@MainActivity, R.string.copied, Toast.LENGTH_SHORT).show()
@@ -89,16 +109,17 @@ class MainActivity : AppCompatActivity() {
             binding.btnClearSearch.visibility = if (query.isNotEmpty()) View.VISIBLE else View.GONE
             isViewingBookmarks = false
 
+            updateAutoModeHint(query)
+
             searchJob?.cancel()
             if (query.isEmpty()) {
                 adapter.updateList(emptyList())
                 binding.rvResults.visibility = View.GONE
                 binding.layoutEmptyState.visibility = View.VISIBLE
-                binding.tvEmptyTitle.text = getString(R.string.search_guide)
-                binding.tvEmptySubtitle.text = getString(R.string.welcome_subtitle)
+                binding.layoutStatusMessage.visibility = View.GONE
             } else {
                 searchJob = lifecycleScope.launch {
-                    delay(120) // Fast debounce
+                    delay(110) // Fast debounce
                     executeSearch(query)
                 }
             }
@@ -112,8 +133,32 @@ class MainActivity : AppCompatActivity() {
             loadBookmarks()
         }
 
+        binding.btnCheckUpdate.setOnClickListener {
+            updateManager.checkForUpdate(silent = false)
+        }
+
         binding.btnViewHistory.setOnClickListener {
             showHistoryDialog()
+        }
+
+        binding.btnRefreshWordOfDay.setOnClickListener {
+            lifecycleScope.launch {
+                loadWordOfDay()
+            }
+        }
+
+        binding.btnWodSpeak.setOnClickListener {
+            currentWodEntry?.let { entry ->
+                ttsManager.speak(entry.word, entry.mode)
+            }
+        }
+
+        binding.cardWordOfDay.setOnClickListener {
+            currentWodEntry?.let { entry ->
+                switchMode(entry.mode)
+                binding.etSearch.setText(entry.word)
+                binding.etSearch.setSelection(entry.word.length)
+            }
         }
     }
 
@@ -121,6 +166,14 @@ class MainActivity : AppCompatActivity() {
         binding.chipEnToBn.setOnClickListener { switchMode(DictionaryMode.EN_TO_BN) }
         binding.chipBnToEn.setOnClickListener { switchMode(DictionaryMode.BN_TO_EN) }
         binding.chipBnToBn.setOnClickListener { switchMode(DictionaryMode.BN_TO_BN) }
+        binding.btnSwapLang.setOnClickListener {
+            val next = if (currentMode == DictionaryMode.EN_TO_BN) {
+                DictionaryMode.BN_TO_EN
+            } else {
+                DictionaryMode.EN_TO_BN
+            }
+            switchMode(next)
+        }
         updateChipStyles()
     }
 
@@ -137,26 +190,142 @@ class MainActivity : AppCompatActivity() {
         binding.etSearch.hint = hint
 
         val currentQuery = binding.etSearch.text?.toString()?.trim().orEmpty()
+        updateAutoModeHint(currentQuery)
         if (currentQuery.isNotEmpty()) {
             performSearch(currentQuery)
         }
     }
 
     private fun updateChipStyles() {
-        val selectedBg = ContextCompat.getColor(this, R.color.chip_bg_selected)
-        val selectedText = ContextCompat.getColor(this, R.color.chip_text_selected)
-        val unselectedBg = ContextCompat.getColor(this, R.color.chip_bg_unselected)
         val unselectedText = ContextCompat.getColor(this, R.color.chip_text_unselected)
 
-        fun applyStyle(button: com.google.android.material.button.MaterialButton, isSelected: Boolean) {
-            button.setBackgroundColor(if (isSelected) selectedBg else unselectedBg)
-            button.setTextColor(if (isSelected) selectedText else unselectedText)
-            button.strokeWidth = if (isSelected) 0 else 1
+        fun applyStyle(
+            button: com.google.android.material.button.MaterialButton,
+            isSelected: Boolean,
+            selectedColorRes: Int
+        ) {
+            if (isSelected) {
+                button.setBackgroundColor(ContextCompat.getColor(this, selectedColorRes))
+                button.setTextColor(Color.WHITE)
+            } else {
+                button.setBackgroundColor(Color.TRANSPARENT)
+                button.setTextColor(unselectedText)
+            }
         }
 
-        applyStyle(binding.chipEnToBn, currentMode == DictionaryMode.EN_TO_BN)
-        applyStyle(binding.chipBnToEn, currentMode == DictionaryMode.BN_TO_EN)
-        applyStyle(binding.chipBnToBn, currentMode == DictionaryMode.BN_TO_BN)
+        applyStyle(binding.chipEnToBn, currentMode == DictionaryMode.EN_TO_BN, R.color.badge_en)
+        applyStyle(binding.chipBnToEn, currentMode == DictionaryMode.BN_TO_EN, R.color.badge_bn)
+        applyStyle(binding.chipBnToBn, currentMode == DictionaryMode.BN_TO_BN, R.color.badge_bnbn)
+    }
+
+    private fun updateAutoModeHint(query: String) {
+        if (query.isEmpty()) {
+            binding.tvAutoModeHint.visibility = View.GONE
+            return
+        }
+        val hasBengali = query.any { it in '\u0980'..'\u09FF' }
+        val autoMsg = when {
+            hasBengali && currentMode == DictionaryMode.EN_TO_BN -> "স্মার্ট মোড: বাংলা শব্দ শনাক্ত হয়েছে (বাং → EN)"
+            !hasBengali && currentMode != DictionaryMode.EN_TO_BN -> "স্মার্ট মোড: ইংরেজি শব্দ শনাক্ত হয়েছে (EN → বাং)"
+            else -> null
+        }
+        if (autoMsg != null) {
+            binding.tvAutoModeHint.text = autoMsg
+            binding.tvAutoModeHint.visibility = View.VISIBLE
+        } else {
+            binding.tvAutoModeHint.visibility = View.GONE
+        }
+    }
+
+    private fun setupQuickExploreChips() {
+        val samples = listOf(
+            "hope" to DictionaryMode.EN_TO_BN,
+            "courage" to DictionaryMode.EN_TO_BN,
+            "book" to DictionaryMode.EN_TO_BN,
+            "আশা" to DictionaryMode.BN_TO_BN,
+            "বই" to DictionaryMode.BN_TO_EN,
+            "জল" to DictionaryMode.BN_TO_BN
+        )
+        val density = resources.displayMetrics.density
+        val padH = (14 * density).toInt()
+        val padV = (7 * density).toInt()
+        val marginEnd = (8 * density).toInt()
+
+        binding.layoutQuickChips.removeAllViews()
+        for ((word, mode) in samples) {
+            val tv = TextView(this).apply {
+                text = word
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(context, R.color.primary))
+                setBackgroundResource(R.drawable.bg_quick_chip)
+                setPadding(padH, padV, padH, padV)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.marginEnd = marginEnd
+                layoutParams = lp
+                setOnClickListener {
+                    switchMode(mode)
+                    binding.etSearch.setText(word)
+                    binding.etSearch.setSelection(word.length)
+                }
+            }
+            binding.layoutQuickChips.addView(tv)
+        }
+    }
+
+    private fun setupColorLegend() {
+        val items = listOf(
+            "● মূল শব্দ" to R.color.cat_headword,
+            "● ব্যাকরণ / পদ" to R.color.cat_pos_text,
+            "● বাংলা অর্থ" to R.color.cat_bn_meaning,
+            "● আরও সহজ অর্থ" to R.color.cat_bn_extra_text,
+            "● উদাহরণ" to R.color.cat_example,
+            "● ব্যুৎপত্তি" to R.color.cat_etymology
+        )
+        val ssb = SpannableStringBuilder()
+        items.forEachIndexed { idx, (label, colorRes) ->
+            val start = ssb.length
+            ssb.append(label)
+            val end = ssb.length
+            ssb.setSpan(
+                ForegroundColorSpan(ContextCompat.getColor(this, colorRes)),
+                start,
+                end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            ssb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (idx < items.lastIndex) {
+                ssb.append("   ")
+            }
+        }
+        binding.tvColorLegend.text = ssb
+    }
+
+    private suspend fun loadWordOfDay() {
+        val entry = dbHelper.getRandomRichWord() ?: return
+        currentWodEntry = entry
+        binding.cardWordOfDay.visibility = View.VISIBLE
+        binding.tvWodWord.text = entry.word
+
+        val (posTag, body) = MeaningStyler.extractLeadingPosTag(entry.meaning)
+        if (!posTag.isNullOrEmpty()) {
+            binding.tvWodPos.text = posTag
+            binding.tvWodPos.visibility = View.VISIBLE
+        } else {
+            binding.tvWodPos.visibility = View.GONE
+        }
+
+        binding.tvWodMeaning.text = MeaningStyler.styleMeaning(this, body, entry.mode)
+
+        if (entry.extraBengaliMeanings.isNotEmpty()) {
+            binding.layoutWodExtra.visibility = View.VISIBLE
+            binding.tvWodExtra.text = entry.extraBengaliMeanings.joinToString("  •  ")
+        } else {
+            binding.layoutWodExtra.visibility = View.GONE
+        }
     }
 
     private fun performSearch(query: String) {
@@ -177,6 +346,7 @@ class MainActivity : AppCompatActivity() {
             adapter.updateList(emptyList())
             binding.rvResults.visibility = View.GONE
             binding.layoutEmptyState.visibility = View.VISIBLE
+            binding.layoutStatusMessage.visibility = View.VISIBLE
             binding.tvEmptyTitle.text = getString(R.string.no_results)
             binding.tvEmptySubtitle.text = "'$query' এর জন্য কোনো অর্থ খুঁজে পাওয়া যায়নি।"
         }
@@ -195,6 +365,7 @@ class MainActivity : AppCompatActivity() {
                 adapter.updateList(emptyList())
                 binding.rvResults.visibility = View.GONE
                 binding.layoutEmptyState.visibility = View.VISIBLE
+                binding.layoutStatusMessage.visibility = View.VISIBLE
                 binding.tvEmptyTitle.text = "কোনো বুকমার্ক নেই"
                 binding.tvEmptySubtitle.text = "শব্দের পাশে বুকমার্ক আইকনে চাপ দিয়ে শব্দ সংরক্ষণ করুন।"
             }
@@ -227,6 +398,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 .show()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateManager.onResume()
     }
 
     override fun onDestroy() {
