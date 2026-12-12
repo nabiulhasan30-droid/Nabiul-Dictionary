@@ -403,7 +403,7 @@ class MainActivity : AppCompatActivity() {
         val hasBengali = query.any { it in '\u0980'..'\u09FF' }
         val autoMsg = when {
             hasBengali && currentMode == DictionaryMode.EN_TO_BN -> "স্মার্ট মোড: বাংলা শব্দ শনাক্ত হয়েছে (বাং → EN)"
-            !hasBengali && currentMode != DictionaryMode.EN_TO_BN -> "স্মার্ট মোড: ইংরেজি শব্দ শনাক্ত হয়েছে (EN → বাং)"
+            !hasBengali && currentMode != DictionaryMode.EN_TO_BN -> "স্মার্ট বাংলিশ: ইংরেজি অক্ষরে বাংলা খুঁজুন (যেমন: jokhon → যখন)"
             else -> null
         }
         if (autoMsg != null) {

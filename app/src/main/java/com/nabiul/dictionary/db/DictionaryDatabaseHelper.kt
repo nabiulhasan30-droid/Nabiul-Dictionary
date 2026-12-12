@@ -9,6 +9,7 @@ import android.util.Log
 import com.nabiul.dictionary.model.DictionaryEntry
 import com.nabiul.dictionary.model.DictionaryMode
 import com.nabiul.dictionary.model.HistoryItem
+import com.nabiul.dictionary.util.BanglishTransliterator
 import com.nabiul.dictionary.util.MeaningStyler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -352,11 +353,33 @@ class DictionaryDatabaseHelper(private val context: Context) : SQLiteOpenHelper(
 
         val db = readableDatabase
         val addedWords = mutableSetOf<String>()
+
+        // If user is in BN_TO_EN or BN_TO_BN mode and typed Latin letters (Banglish like "jokhon"),
+        // prioritize verified Banglish-to-Bengali lookup first!
+        if (!isQueryBengali && requestedMode != DictionaryMode.EN_TO_BN) {
+            searchBanglish(db, trimmed, requestedMode, results, addedWords)
+            if (results.isNotEmpty()) {
+                val enriched = enrichEntriesWithSimpleBengaliMeanings(db, results)
+                val bookmarkSets = enriched.map { it.mode }.distinct().associateWith { getBookmarkedWordsSet(it) }
+                for (entry in enriched) {
+                    if (bookmarkSets[entry.mode]?.contains(entry.word) == true) {
+                        entry.isBookmarked = true
+                    }
+                }
+                return@withContext enriched
+            }
+        }
+
         val (table, meaningCol) = tableAndColFor(effectiveMode)
 
         // Tier 1: Exact match via B-Tree index (<1ms)
         queryExact(db, effectiveMode, trimmed, results, addedWords)
         val hasExactMatch = results.isNotEmpty()
+
+        // Smart Banglish auto-detect in EN_TO_BN mode if no exact English word matched (e.g. "jokhon")
+        if (!hasExactMatch && !isQueryBengali && requestedMode == DictionaryMode.EN_TO_BN) {
+            searchBanglish(db, trimmed, DictionaryMode.BN_TO_EN, results, addedWords)
+        }
 
         // Tier 2: Lemmatization / Root Stem lookup runs IMMEDIATELY if no exact match exists
         if (!hasExactMatch) {
@@ -943,6 +966,55 @@ class DictionaryDatabaseHelper(private val context: Context) : SQLiteOpenHelper(
                     }
                     if (expanded.isNotEmpty()) entry.copy(extraBengaliMeanings = expanded.take(6)) else entry
                 }
+            }
+        }
+    }
+
+    private fun searchBanglish(
+        db: SQLiteDatabase,
+        query: String,
+        targetMode: DictionaryMode,
+        results: MutableList<DictionaryEntry>,
+        addedWords: MutableSet<String>
+    ) {
+        val cleanQuery = query.lowercase().trim()
+        val candidates = BanglishTransliterator.generateCandidates(cleanQuery, limit = 64)
+        if (candidates.isEmpty()) return
+
+        val modesToTry = if (targetMode == DictionaryMode.BN_TO_BN) {
+            listOf(DictionaryMode.BN_TO_BN, DictionaryMode.BN_TO_EN)
+        } else {
+            listOf(DictionaryMode.BN_TO_EN, DictionaryMode.BN_TO_BN)
+        }
+
+        val placeholders = candidates.joinToString(",") { "?" }
+        val args = candidates.toTypedArray()
+
+        for (mode in modesToTry) {
+            val (table, meaningCol) = tableAndColFor(mode)
+            val hitMap = LinkedHashMap<String, Pair<Long, String>>()
+            val sql = "SELECT id, word, $meaningCol FROM $table WHERE word IN ($placeholders)"
+            db.rawQuery(sql, args).use { c ->
+                val idIdx = c.getColumnIndexOrThrow("id")
+                val wordIdx = c.getColumnIndexOrThrow("word")
+                val mIdx = c.getColumnIndexOrThrow(meaningCol)
+                while (c.moveToNext()) {
+                    val w = c.getString(wordIdx)
+                    if (!hitMap.containsKey(w)) {
+                        hitMap[w] = c.getLong(idIdx) to c.getString(mIdx)
+                    }
+                }
+            }
+
+            if (hitMap.isNotEmpty()) {
+                for (cand in candidates) {
+                    val hit = hitMap[cand] ?: continue
+                    val displayWord = "$cand (Banglish: $cleanQuery)"
+                    if (addedWords.add(cand)) {
+                        results.add(DictionaryEntry(hit.first, displayWord, hit.second, mode))
+                    }
+                }
+                if (results.isNotEmpty()) break
             }
         }
     }
