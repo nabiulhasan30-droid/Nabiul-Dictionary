@@ -151,6 +151,7 @@
                 android:visibility="gone">
 
                 <TextView
+                    android:id="@+id/tvExtraBengaliLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/extra_bn_label"

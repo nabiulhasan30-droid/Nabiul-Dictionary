@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -17,6 +18,8 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.GravityCompat
+import androidx.core.view.WindowCompat
 import androidx.core.widget.addTextChangedListener
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,6 +27,9 @@ import com.nabiul.dictionary.databinding.ActivityMainBinding
 import com.nabiul.dictionary.db.DictionaryDatabaseHelper
 import com.nabiul.dictionary.model.DictionaryEntry
 import com.nabiul.dictionary.model.DictionaryMode
+import com.nabiul.dictionary.theme.DictionaryThemeConfig
+import com.nabiul.dictionary.theme.DictionaryThemeManager
+import com.nabiul.dictionary.theme.ThemeSelectorDialog
 import com.nabiul.dictionary.tts.TtsManager
 import com.nabiul.dictionary.ui.DictionaryAdapter
 import com.nabiul.dictionary.update.InAppUpdateManager
@@ -39,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ttsManager: TtsManager
     private lateinit var adapter: DictionaryAdapter
     private lateinit var updateManager: InAppUpdateManager
+    private lateinit var currentTheme: DictionaryThemeConfig
 
     private var currentMode = DictionaryMode.EN_TO_BN
     private var searchJob: Job? = null
@@ -53,12 +60,13 @@ class MainActivity : AppCompatActivity() {
         dbHelper = DictionaryDatabaseHelper.getInstance(this)
         ttsManager = TtsManager(this)
         updateManager = InAppUpdateManager(this)
+        currentTheme = DictionaryThemeManager.getCurrentTheme(this)
 
         setupRecyclerView()
         setupListeners()
+        setupDrawerListeners()
         setupModeChips()
-        setupQuickExploreChips()
-        setupColorLegend()
+        applyTheme(currentTheme)
 
         // Prepare database on startup and load Word of the Day
         lifecycleScope.launch {
@@ -72,6 +80,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupRecyclerView() {
         adapter = DictionaryAdapter(
+            theme = currentTheme,
             onSpeakClick = { entry ->
                 val cleanWord = entry.word.substringBefore("(").trim()
                 ttsManager.speak(cleanWord, entry.mode)
@@ -104,6 +113,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        binding.btnOpenDrawer.setOnClickListener {
+            binding.drawerLayout.openDrawer(GravityCompat.START)
+        }
+
         binding.etSearch.addTextChangedListener { text ->
             val query = text?.toString()?.trim().orEmpty()
             binding.btnClearSearch.visibility = if (query.isNotEmpty()) View.VISIBLE else View.GONE
@@ -119,7 +132,7 @@ class MainActivity : AppCompatActivity() {
                 binding.layoutStatusMessage.visibility = View.GONE
             } else {
                 searchJob = lifecycleScope.launch {
-                    delay(110) // Fast debounce
+                    delay(110)
                     executeSearch(query)
                 }
             }
@@ -162,6 +175,170 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupDrawerListeners() {
+        binding.navHome.setOnClickListener {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            isViewingBookmarks = false
+            binding.etSearch.text?.clear()
+            binding.rvResults.visibility = View.GONE
+            binding.layoutEmptyState.visibility = View.VISIBLE
+            binding.layoutStatusMessage.visibility = View.GONE
+        }
+
+        binding.navBookmarks.setOnClickListener {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            loadBookmarks()
+        }
+
+        binding.navHistory.setOnClickListener {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            showHistoryDialog()
+        }
+
+        binding.navRandomWord.setOnClickListener {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            isViewingBookmarks = false
+            binding.etSearch.text?.clear()
+            lifecycleScope.launch {
+                loadWordOfDay()
+            }
+        }
+
+        binding.navThemes.setOnClickListener {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            ThemeSelectorDialog.show(this, currentTheme) { selectedTheme ->
+                currentTheme = selectedTheme
+                applyTheme(selectedTheme)
+            }
+        }
+
+        binding.navUpdate.setOnClickListener {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            updateManager.checkForUpdate(silent = false)
+        }
+    }
+
+    private fun applyTheme(theme: DictionaryThemeConfig) {
+        val density = resources.displayMetrics.density
+
+        // Status bar
+        window.statusBarColor = theme.statusBarColor
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+
+        // Main Background & Header
+        binding.mainRootContainer.background = DictionaryThemeManager.createBackgroundDrawable(theme)
+        binding.layoutHeader.background = DictionaryThemeManager.createHeaderDrawable(theme, 26f * density)
+
+        binding.tvAppTitle.setTextColor(Color.WHITE)
+        binding.tvSubtitle.setTextColor(if (theme.isDark) theme.primary else Color.parseColor("#A7F3D0"))
+
+        // Search input box
+        binding.layoutSearchBox.background = GradientDrawable().apply {
+            setColor(if (theme.isDark) theme.cardBgColor else Color.WHITE)
+            cornerRadius = 20f * density
+            setStroke((1.2f * density).toInt(), theme.cardBorderColor)
+        }
+        binding.ivSearchIcon.setColorFilter(theme.primary)
+        binding.etSearch.setTextColor(theme.headwordColor)
+        binding.etSearch.setHintTextColor(theme.textSecondary)
+        binding.btnClearSearch.setColorFilter(theme.textSecondary)
+
+        // Mode switcher container
+        binding.layoutModeContainer.background = GradientDrawable().apply {
+            setColor(if (theme.isDark) theme.cardBgColor else Color.parseColor("#E2E8F0"))
+            cornerRadius = 18f * density
+            setStroke((1f * density).toInt(), theme.cardBorderColor)
+        }
+        binding.btnSwapLang.setColorFilter(theme.primary)
+        binding.viewModeDivider.setBackgroundColor(theme.cardBorderColor)
+        updateChipStyles()
+
+        // Empty / Status messages
+        binding.tvLoadingMsg.setTextColor(theme.textSecondary)
+        binding.ivEmptyIcon.setColorFilter(theme.primary)
+        binding.tvEmptyTitle.setTextColor(theme.headwordColor)
+        binding.tvEmptySubtitle.setTextColor(theme.textSecondary)
+
+        // Word of the Day Card
+        binding.cardWordOfDay.setCardBackgroundColor(theme.cardBgColor)
+        binding.cardWordOfDay.strokeColor = theme.cardBorderColor
+        binding.tvWodHeader.setTextColor(theme.primary)
+        binding.btnWodSpeak.setColorFilter(theme.primary)
+        binding.btnRefreshWordOfDay.setColorFilter(theme.primary)
+        binding.tvWodWord.setTextColor(theme.headwordColor)
+        binding.tvWodPos.setTextColor(theme.posTextColor)
+        binding.tvWodPos.background = GradientDrawable().apply {
+            setColor(theme.posBgColor)
+            cornerRadius = 8f * density
+        }
+        binding.layoutWodExtra.background = GradientDrawable().apply {
+            setColor(theme.extraBnBgColor)
+            cornerRadius = 12f * density
+            setStroke((1f * density).toInt(), theme.extraBnBorderColor)
+        }
+        binding.tvWodExtraLabel.setTextColor(theme.extraBnTextColor)
+        binding.tvWodExtra.setTextColor(theme.extraBnTextColor)
+        currentWodEntry?.let { entry ->
+            val (_, body) = MeaningStyler.extractLeadingPosTag(entry.meaning)
+            binding.tvWodMeaning.text = MeaningStyler.styleMeaning(body, entry.mode, theme)
+        }
+
+        // Quick explore & Legend
+        binding.tvQuickExploreTitle.setTextColor(theme.headwordColor)
+        setupQuickExploreChips()
+
+        binding.cardColorLegend.setCardBackgroundColor(theme.cardBgColor)
+        binding.cardColorLegend.strokeColor = theme.cardBorderColor
+        binding.tvColorLegendTitle.setTextColor(theme.headwordColor)
+        setupColorLegend()
+
+        // Drawer styling (matching TuitionBatch AppNavigationDrawer)
+        val drawerBg = if (theme.isDark) Color.parseColor("#090F1D") else Color.parseColor("#F8FAFC")
+        binding.drawerContainer.setBackgroundColor(drawerBg)
+        binding.drawerHeaderCard.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            theme.headerColors
+        ).apply {
+            cornerRadius = 18f * density
+            setStroke((1f * density).toInt(), theme.cardBorderColor)
+        }
+        binding.tvDrawerAppName.setTextColor(Color.WHITE)
+        binding.tvDrawerSubtitle.setTextColor(if (theme.isDark) theme.primary else Color.parseColor("#CBD5E1"))
+        binding.drawerDivider1.setBackgroundColor(theme.cardBorderColor)
+        binding.drawerDivider2.setBackgroundColor(theme.cardBorderColor)
+        binding.tvDrawerAppearanceLabel.setTextColor(theme.textSecondary)
+
+        val navTextColor = theme.textPrimary
+        binding.tvNavHome.setTextColor(navTextColor)
+        binding.tvNavBookmarks.setTextColor(navTextColor)
+        binding.tvNavHistory.setTextColor(navTextColor)
+        binding.tvNavRandom.setTextColor(navTextColor)
+        binding.tvNavThemesTitle.setTextColor(navTextColor)
+        binding.tvNavUpdate.setTextColor(navTextColor)
+
+        binding.ivNavHome.setColorFilter(theme.primary)
+        binding.ivNavBookmarks.setColorFilter(theme.accent)
+        binding.ivNavHistory.setColorFilter(theme.secondary)
+        binding.ivNavRandom.setColorFilter(theme.primary)
+        binding.ivNavThemes.setColorFilter(theme.primary)
+        binding.ivNavUpdate.setColorFilter(theme.secondary)
+
+        // Update "Themes (Name)" + 3 live color dots
+        binding.tvNavThemesTitle.text = "Themes (${theme.name.substringBefore(" ")})"
+        val dots = listOf(binding.dotTheme1, binding.dotTheme2, binding.dotTheme3)
+        dots.forEachIndexed { idx, view ->
+            val c = theme.previewColors.getOrElse(idx) { theme.primary }
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c)
+                setStroke((0.8f * density).toInt(), theme.cardBorderColor)
+            }
+        }
+
+        // Update RecyclerView cards
+        adapter.updateTheme(theme)
+    }
+
     private fun setupModeChips() {
         binding.chipEnToBn.setOnClickListener { switchMode(DictionaryMode.EN_TO_BN) }
         binding.chipBnToEn.setOnClickListener { switchMode(DictionaryMode.BN_TO_EN) }
@@ -197,7 +374,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateChipStyles() {
-        val unselectedText = ContextCompat.getColor(this, R.color.chip_text_unselected)
+        val unselectedText = currentTheme.textSecondary
 
         fun applyStyle(
             button: com.google.android.material.button.MaterialButton,
@@ -231,6 +408,12 @@ class MainActivity : AppCompatActivity() {
         }
         if (autoMsg != null) {
             binding.tvAutoModeHint.text = autoMsg
+            binding.tvAutoModeHint.setTextColor(currentTheme.posTextColor)
+            val density = resources.displayMetrics.density
+            binding.tvAutoModeHint.background = GradientDrawable().apply {
+                setColor(currentTheme.posBgColor)
+                cornerRadius = 8f * density
+            }
             binding.tvAutoModeHint.visibility = View.VISIBLE
         } else {
             binding.tvAutoModeHint.visibility = View.GONE
@@ -257,8 +440,12 @@ class MainActivity : AppCompatActivity() {
                 text = word
                 textSize = 13.5f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(ContextCompat.getColor(context, R.color.primary))
-                setBackgroundResource(R.drawable.bg_quick_chip)
+                setTextColor(currentTheme.primary)
+                background = GradientDrawable().apply {
+                    setColor(currentTheme.cardBgColor)
+                    cornerRadius = 16f * density
+                    setStroke((1f * density).toInt(), currentTheme.cardBorderColor)
+                }
                 setPadding(padH, padV, padH, padV)
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -278,24 +465,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupColorLegend() {
         val items = listOf(
-            "● মূল শব্দ" to R.color.cat_headword,
-            "● ব্যাকরণ / পদ" to R.color.cat_pos_text,
-            "● বাংলা অর্থ" to R.color.cat_bn_meaning,
-            "● আরও সহজ অর্থ" to R.color.cat_bn_extra_text,
-            "● উদাহরণ" to R.color.cat_example,
-            "● ব্যুৎপত্তি" to R.color.cat_etymology
+            "● মূল শব্দ" to currentTheme.headwordColor,
+            "● ব্যাকরণ / পদ" to currentTheme.posTextColor,
+            "● বাংলা অর্থ" to currentTheme.bnMeaningColor,
+            "● আরও সহজ অর্থ" to currentTheme.extraBnTextColor,
+            "● উদাহরণ" to currentTheme.exampleColor,
+            "● ব্যুৎপত্তি" to currentTheme.etymologyColor
         )
         val ssb = SpannableStringBuilder()
-        items.forEachIndexed { idx, (label, colorRes) ->
+        items.forEachIndexed { idx, (label, color) ->
             val start = ssb.length
             ssb.append(label)
             val end = ssb.length
-            ssb.setSpan(
-                ForegroundColorSpan(ContextCompat.getColor(this, colorRes)),
-                start,
-                end,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+            ssb.setSpan(ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             ssb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (idx < items.lastIndex) {
                 ssb.append("   ")
@@ -318,7 +500,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvWodPos.visibility = View.GONE
         }
 
-        binding.tvWodMeaning.text = MeaningStyler.styleMeaning(this, body, entry.mode)
+        binding.tvWodMeaning.text = MeaningStyler.styleMeaning(body, entry.mode, currentTheme)
 
         if (entry.extraBengaliMeanings.isNotEmpty()) {
             binding.layoutWodExtra.visibility = View.VISIBLE
@@ -397,6 +579,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 .show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (binding.drawerLayout.isDrawerOpen(GravityCompat.START)) {
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+        } else {
+            super.onBackPressed()
         }
     }
 

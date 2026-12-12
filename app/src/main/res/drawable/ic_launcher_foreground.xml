@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft drop shadow under book -->
+    <path
+        android:fillAlpha="0.32"
+        android:fillColor="#020617"
+        android:pathData="M24,33 C24,30.5 26,29 28.5,29 L52,32 L79.5,29 C82,29 84,30.5 84,33 L84,76 C84,78.5 82,80 79.5,80 L54,77 L28.5,80 C26,80 24,78.5 24,76 Z" />
+
+    <!-- Left Page -->
+    <path android:pathData="M25,31 C25,28.8 26.8,27 29,27 L53.5,31 L53.5,75.5 L29,77.5 C26.8,77.5 25,75.7 25,73.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="53.5"
+                android:endY="77"
+                android:startX="25"
+                android:startY="27"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#E2E8F0"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right Page -->
+    <path android:pathData="M83,31 C83,28.8 81.2,27 79,27 L54.5,31 L54.5,75.5 L79,77.5 C81.2,77.5 83,75.7 83,73.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="83"
+                android:endY="77"
+                android:startX="54.5"
+                android:startY="27"
+                android:type="linear">
+                <item
+                    android:color="#F8FAFC"
+                    android:offset="0.0" />
+                <item
+                    android:color="#CBD5E1"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center Spine Line -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M53.2,31 L54.8,31 L54.8,76 L53.2,76 Z" />
+
+    <!-- Golden Bookmark Ribbon -->
+    <path android:pathData="M65,28.5 L72,27.8 L72,46 L68.5,42.8 L65,46 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="72"
+                android:endY="46"
+                android:startX="65"
+                android:startY="28"
+                android:type="linear">
+                <item
+                    android:color="#FDE68A"
+                    android:offset="0.0" />
+                <item
+                    android:color="#D97706"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized 'A' Monogram on Left Page -->
+    <path
+        android:fillColor="#0D4F6B"
+        android:pathData="M39.5,41 L32.2,61 L36.1,61 L37.6,56.5 L41.4,56.5 L42.9,61 L46.8,61 L39.5,41 Z M38.5,53.3 L39.5,48.5 L40.5,53.3 Z" />
+
+    <!-- Clean Dictionary Lines on Right Page -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M59,49 L77,49 L77,52 L59,52 Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M59,55 L75,55 L75,57.5 L59,57.5 Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M59,60.5 L72,60.5 L72,63 L59,63 Z" />
+
+    <!-- Accent Gold Dot -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M54,82m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+</vector>
