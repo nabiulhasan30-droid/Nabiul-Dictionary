@@ -573,7 +573,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="775,000+ Offline Words"
+                    android:text="802,000+ Offline Words"
                     android:textColor="#94A3B8"
                     android:textSize="11.5sp" />
             </LinearLayout>

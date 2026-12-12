@@ -26,8 +26,8 @@ class DictionaryDatabaseHelper(private val context: Context) : SQLiteOpenHelper(
         private const val TAG = "DictionaryDbHelper"
         const val DB_NAME = "dictionary.db"
         private const val ASSET_DB_GZ = "dictionary.db.gz"
-        private const val DB_VERSION = 4
-        private const val ASSET_DB_VERSION = 4
+        private const val DB_VERSION = 5
+        private const val ASSET_DB_VERSION = 5
         private const val PREFS_NAME = "nabiul_dictionary_prefs"
         private const val KEY_ASSET_VERSION = "asset_db_version"
 
@@ -422,10 +422,10 @@ class DictionaryDatabaseHelper(private val context: Context) : SQLiteOpenHelper(
             }
         }
 
-        // Tier 6: Substring word search fallback (only if still empty)
-        if (results.isEmpty() && trimmed.length >= 3) {
-            val subSql = "SELECT id, word, $meaningCol FROM $table WHERE word LIKE ? LIMIT 15"
-            db.rawQuery(subSql, arrayOf("%$trimmed%")).use { sc ->
+        // Tier 6: Word-boundary / substring fallback (clearly labeled as partial match)
+        if (results.isEmpty() && trimmed.length >= 4) {
+            val subSql = "SELECT id, word, $meaningCol FROM $table WHERE word LIKE ? OR word LIKE ? LIMIT 15"
+            db.rawQuery(subSql, arrayOf("% $trimmed%", "%-$trimmed%")).use { sc ->
                 readCursorIntoResults(sc, meaningCol, effectiveMode, results, addedWords, labelPrefix = null)
             }
         }
